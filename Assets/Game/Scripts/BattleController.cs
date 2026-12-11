@@ -64,12 +64,47 @@ namespace CoeurDePierre.Presentation
 
         // ------------------------------------------------------------------ démarrage
 
-        void Start()
+        GameObject uiCanvas;
+        System.Action returnToMenu;
+
+        void Awake()
         {
             EnsureEventSystem();
             if (AudioManager.Instance == null) new GameObject("Audio").AddComponent<AudioManager>();
+        }
+
+        void Start()
+        {
+            // sans menu dans la scène, on lance directement un duel avec les réglages de l'Inspector
+            if (FindAnyObjectByType<MainMenu>() == null) BeginDuel(playerChampion, botChampion, difficulty, null);
+        }
+
+        /// <summary>Lance un duel rapide. onMenu est appelé quand le joueur revient au menu (null = pas de bouton Menu).</summary>
+        public void BeginDuel(ChampionId player, ChampionId bot, BotDifficulty level, System.Action onMenu)
+        {
+            StopAllCoroutines();
+            Time.timeScale = 1f;
+            playerChampion = player;
+            botChampion = bot;
+            difficulty = level;
+            returnToMenu = onMenu;
+            if (uiCanvas != null) Destroy(uiCanvas);
+            hand.Clear(); handOrder.Clear();
+            hovered = null;
             BuildUi();
             StartDuel();
+        }
+
+        void GoToMenu()
+        {
+            StopAllCoroutines();
+            Time.timeScale = 1f;
+            AudioManager.StopMusic();
+            AudioManager.Play("Click");
+            if (uiCanvas != null) Destroy(uiCanvas);
+            uiCanvas = null;
+            engine = null;
+            if (returnToMenu != null) returnToMenu();
         }
 
         static void EnsureEventSystem()
@@ -128,6 +163,7 @@ namespace CoeurDePierre.Presentation
             scaler.matchWidthOrHeight = 0.5f;
             canvasGo.AddComponent<GraphicRaycaster>();
             var root = (RectTransform)canvasGo.transform;
+            uiCanvas = canvasGo;
 
             world = Ui.Stretch("Monde", root);
             worldMotion = world.gameObject.AddComponent<Motion>();
@@ -183,9 +219,28 @@ namespace CoeurDePierre.Presentation
             panel.rectTransform.anchorMin = Vector2.zero; panel.rectTransform.anchorMax = Vector2.one;
             gameOverPanel = panel.gameObject;
             gameOverText = Ui.Text("Résultat", panel.transform, new Vector2(1200f, 160f), new Vector2(0f, 80f), 96, new Color(1f, 0.86f, 0.45f));
-            var again = Ui.Image("Rejouer", panel.transform, new Vector2(280f, 80f), new Vector2(0f, -80f), new Color(0.3f, 0.5f, 0.3f), raycast: true);
+            bool hasMenu = returnToMenu != null;
+            var again = Ui.Image("Rejouer", panel.transform, new Vector2(280f, 80f), new Vector2(hasMenu ? -160f : 0f, -80f), new Color(0.3f, 0.5f, 0.3f), raycast: true);
             again.gameObject.AddComponent<Button>().onClick.AddListener(StartDuel);
+            again.gameObject.AddComponent<Motion>().tiltFromVelocity = 0f;
+            again.gameObject.AddComponent<HoverPunch>();
             Ui.Text("Texte", again.transform, new Vector2(280f, 80f), Vector2.zero, 30, Color.white).text = "REJOUER";
+            if (hasMenu)
+            {
+                var menu = Ui.Image("Menu", panel.transform, new Vector2(280f, 80f), new Vector2(160f, -80f), new Color(0.35f, 0.28f, 0.18f), raycast: true);
+                menu.gameObject.AddComponent<Button>().onClick.AddListener(GoToMenu);
+                menu.gameObject.AddComponent<Motion>().tiltFromVelocity = 0f;
+                menu.gameObject.AddComponent<HoverPunch>();
+                Ui.Text("Texte", menu.transform, new Vector2(280f, 80f), Vector2.zero, 30, Color.white).text = "MENU";
+
+                // bouton discret pour quitter le duel en cours
+                var quit = Ui.Image("Abandonner", uiLayer, new Vector2(170f, 46f), new Vector2(855f, 505f), new Color(0.12f, 0.1f, 0.1f, 0.8f), raycast: true);
+                quit.gameObject.AddComponent<Button>().onClick.AddListener(GoToMenu);
+                quit.gameObject.AddComponent<Motion>().tiltFromVelocity = 0f;
+                quit.gameObject.AddComponent<HoverPunch>();
+                Ui.Text("Texte", quit.transform, new Vector2(170f, 46f), Vector2.zero, 20, new Color(0.9f, 0.85f, 0.78f)).text = "Abandonner";
+                quit.transform.SetSiblingIndex(0);
+            }
             gameOverPanel.SetActive(false);
         }
 
@@ -200,6 +255,7 @@ namespace CoeurDePierre.Presentation
 
         void Update()
         {
+            if (engine == null || uiCanvas == null) return;
             if (messageTimer > 0f) messageTimer -= Time.unscaledDeltaTime;
             messageGroup.alpha = Mathf.MoveTowards(messageGroup.alpha, messageTimer > 0f ? 1f : 0f, Time.unscaledDeltaTime * 4f);
             bannerGroup.alpha = Mathf.MoveTowards(bannerGroup.alpha, 0f, Time.unscaledDeltaTime * 0.9f);

@@ -87,6 +87,15 @@ namespace CoeurDePierre.Presentation
             Instance.StartMusic(main, tens);
         }
 
+        /// <summary>Joue une seule musique en boucle (menu, carte...), sans piste de tension.</summary>
+        public static void PlayMusicTrack(string name)
+        {
+            if (Instance == null) return;
+            var clip = Resources.Load<AudioClip>("Audio/Music/" + name);
+            if (clip != null && Instance.musicMain.clip == clip && Instance.musicMain.isPlaying) return;
+            Instance.StartMusic(clip, null);
+        }
+
         void StartMusic(AudioClip main, AudioClip tens)
         {
             musicMain.Stop(); musicTension.Stop();

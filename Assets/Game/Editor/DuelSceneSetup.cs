@@ -26,6 +26,7 @@ namespace CoeurDePierre.EditorTools
             cam.AddComponent<AudioListener>();
 
             new GameObject("Duel").AddComponent<BattleController>();
+            new GameObject("Menu").AddComponent<MainMenu>();
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             var scenes = EditorBuildSettings.scenes.Where(s => s.path != ScenePath).ToList();
