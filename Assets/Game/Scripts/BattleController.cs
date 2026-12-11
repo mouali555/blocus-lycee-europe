@@ -12,7 +12,7 @@ namespace CoeurDePierre.Presentation
     /// Le moteur décide de tout ; ce script traduit chacun de ses événements en mouvement,
     /// effet et son, puis remet l'affichage à jour.
     /// </summary>
-    public class BattleController : MonoBehaviour
+    public class BattleController : MonoBehaviour, IBoardPositions
     {
         [Header("Duel rapide")]
         public ChampionId playerChampion = ChampionId.Arthur;
@@ -30,6 +30,8 @@ namespace CoeurDePierre.Presentation
         static readonly Vector2 CenterPos = new Vector2(0f, 135f);
 
         GameEngine engine;
+        Fx fx;
+        CardFx cardFx;
         readonly List<GameEvent> pending = new List<GameEvent>();
 
         RectTransform world, boardLayer, handLayer, fxLayer, uiLayer, botHandLayer;
@@ -194,6 +196,8 @@ namespace CoeurDePierre.Presentation
             botHandLayer = Ui.Stretch("Main adverse", world);
             handLayer = Ui.Stretch("Main", world);
             fxLayer = Ui.Stretch("Effets", world);
+            fx = new Fx(this, fxLayer, worldMotion);
+            cardFx = new CardFx(fx, this);
             uiLayer = Ui.Stretch("Interface", root);
 
             preview = Ui.Image("Aperçu", uiLayer, new Vector2(260f, 390f), new Vector2(745f, -110f), Color.white);
@@ -728,13 +732,54 @@ namespace CoeurDePierre.Presentation
             if (engine.IsGameOver) ShowGameOver();
         }
 
+        // carte en cours de résolution, pour donner aux cibles l'effet propre à cette carte
+        CardDef ctxCard;
+        CampId ctxActor;
+        bool ctxHasCastFx;
+        readonly HashSet<int> ctxTargets = new HashSet<int>();
+
         IEnumerator PresentPending()
         {
             var events = new List<GameEvent>(pending);
             pending.Clear();
-            foreach (var e in events) yield return PlayEvent(e);
+            ctxCard = null;
+            ctxHasCastFx = false;
+            ctxTargets.Clear();
+            foreach (var e in events)
+            {
+                if (ctxCard != null && IsTargetEvent(e.Type) && e.TargetSlot >= 0 && ctxTargets.Add((int)e.TargetCamp * 10 + e.TargetSlot))
+                {
+                    float wait = cardFx.Target(ctxCard, e, ctxActor);
+                    if (wait > 0f) yield return Wait(wait);
+                }
+                yield return PlayEvent(e);
+            }
             RefreshAll();
         }
+
+        static bool IsTargetEvent(GameEventType t)
+        {
+            switch (t)
+            {
+                case GameEventType.SpellCast:
+                case GameEventType.UnitSilenced:
+                case GameEventType.UnitEntraved:
+                case GameEventType.UnitDissipated:
+                case GameEventType.UnitPoisoned:
+                case GameEventType.UnitBuffed:
+                case GameEventType.EquipmentAttached:
+                case GameEventType.DirectDamage:
+                case GameEventType.AttackResolved:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        // ---- IBoardPositions : où sont les choses, pour CardFx
+        public Vector2 HeartPos(CampId camp) { return HeartOf(camp).Home; }
+        public Vector2 SlotPos(CampId camp, int slot) { var v = ViewAt(camp, slot); return v != null ? v.Home : HeartPos(camp); }
+        public float RowY(CampId camp) { return camp == CampId.Player ? PlayerRowY : BotRowY; }
 
         // ------------------------------------------------------------------ mise en scène des événements
 
@@ -759,6 +804,14 @@ namespace CoeurDePierre.Presentation
                     if (e.Card != null && e.Card.IsSpecial && e.Card.OwnerChampion.HasValue)
                         AudioManager.Play("Sig" + e.Card.OwnerChampion.Value);
                     if (e.Actor == CampId.Bot && e.Card != null) yield return ShowcaseBotCard(e.Card);
+                    ctxCard = e.Card;
+                    ctxActor = e.Actor;
+                    if (e.Card != null && e.Card.PlayKind != CardPlayKind.Unit)
+                    {
+                        float castWait = cardFx.Cast(e.Card, e.Actor);
+                        ctxHasCastFx = castWait > 0f;
+                        if (ctxHasCastFx) yield return Wait(castWait);
+                    }
                     break;
 
                 case GameEventType.UnitSummoned:
@@ -773,6 +826,8 @@ namespace CoeurDePierre.Presentation
                         AudioManager.Play("Place", 1.1f);
                         worldMotion.Shake(7f, 0.2f);
                         Burst(v.Home, new Color(0.9f, 0.8f, 0.6f), 14, 380f);
+                        float summonWait = cardFx.Summon(e.Card, e.Actor, v.Slot);
+                        if (summonWait > 0f) yield return Wait(summonWait);
                     }
                     yield return Wait(0.25f);
                     break;
@@ -805,6 +860,13 @@ namespace CoeurDePierre.Presentation
                 }
 
                 case GameEventType.EgoTriggered:
+                    // Ego absorbe le malus : le dôme doré vole en éclats
+                    fx.Dome(HeartOf(e.Actor).Home, new Color(1f, 0.82f, 0.35f), 300f, true, 0.8f);
+                    AudioManager.Play("AuraBreak");
+                    Float(e);
+                    yield return Wait(0.6f);
+                    break;
+
                 case GameEventType.AuraActivated:
                     AudioManager.Play("AuraBreak");
                     Burst(HeartOf(e.Actor).Home, new Color(1f, 0.85f, 0.3f), 24, 450f);
@@ -815,8 +877,8 @@ namespace CoeurDePierre.Presentation
                 case GameEventType.SpellCast:
                 {
                     bool malus = e.Card != null && e.Card.Family == CardFamily.Malus;
-                    AudioManager.Play(malus ? "SmokeSwirl" : "Buff");
-                    Burst(CenterPos, malus ? new Color(0.6f, 0.3f, 0.9f) : new Color(1f, 0.85f, 0.4f), 22, 420f);
+                    if (!ctxHasCastFx) AudioManager.Play(malus ? "SmokeSwirl" : "Buff");
+                    if (!ctxHasCastFx) Burst(CenterPos, malus ? new Color(0.6f, 0.3f, 0.9f) : new Color(1f, 0.85f, 0.4f), 22, 420f);
                     Float(e);
                     yield return Wait(0.35f);
                     break;
