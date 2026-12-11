@@ -16,7 +16,8 @@ namespace CoeurDePierre.EditorTools
             ti.spriteImportMode = SpriteImportMode.Single;
             ti.mipmapEnabled = false;
             ti.alphaIsTransparency = true;
-            ti.maxTextureSize = assetPath.Contains("/Arena/") ? 2048 : 1024;
+            bool big = assetPath.Contains("/Arena/") || assetPath.Contains("/Boards/") || assetPath.Contains("/Menu/");
+            ti.maxTextureSize = big ? 2048 : 1024;
             ti.textureCompression = TextureImporterCompression.CompressedHQ;
         }
 

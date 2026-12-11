@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using ArthurCoeurDePierre;
+using CoeurDePierre.Presentation.Art;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -41,8 +42,12 @@ namespace CoeurDePierre.Presentation
         HeartView playerHeart, botHeart;
         Text messageText, deckText, bannerText;
         CanvasGroup messageGroup, bannerGroup, previewGroup;
-        Image preview, endTurnImage;
-        Button endTurnButton;
+        Image preview, curtain, gameOverGlow;
+        FancyButton endTurn;
+        CanvasGroup introGroup;
+        RectTransform gameOverCard;
+        BoardTheme theme;
+        bool lastNothingLeft;
         GameObject gameOverPanel;
         Text gameOverText;
 
@@ -94,6 +99,24 @@ namespace CoeurDePierre.Presentation
             hand.Clear(); handOrder.Clear();
             hovered = null;
             BuildUi();
+            StartCoroutine(IntroThenStart());
+        }
+
+        /// <summary>Le rideau se lève sur le territoire du champion, puis le duel commence.</summary>
+        IEnumerator IntroThenStart()
+        {
+            curtain.color = Color.black;
+            yield return Tween.Run(0.45f, k => introGroup.alpha = k);
+            AudioManager.Play("EnterBoss", 0.7f);
+            yield return new WaitForSecondsRealtime(0.7f);
+            yield return Tween.Run(0.7f, k =>
+            {
+                curtain.color = new Color(0f, 0f, 0f, 1f - Tween.EaseInOut(k));
+                introGroup.alpha = 1f - k;
+                introGroup.transform.localScale = Vector3.one * (1f + k * 0.08f);
+            });
+            curtain.gameObject.SetActive(false);
+            introGroup.gameObject.SetActive(false);
             StartDuel();
         }
 
@@ -163,6 +186,7 @@ namespace CoeurDePierre.Presentation
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);
             scaler.matchWidthOrHeight = 0.5f;
+            canvasGo.AddComponent<FitReference>();
             canvasGo.AddComponent<GraphicRaycaster>();
             var root = (RectTransform)canvasGo.transform;
             uiCanvas = canvasGo;
@@ -171,27 +195,40 @@ namespace CoeurDePierre.Presentation
             worldMotion = world.gameObject.AddComponent<Motion>();
             worldMotion.tiltFromVelocity = 0f;
 
-            var bg = Ui.Image("Plateau", world, Vector2.zero, Vector2.zero, new Color(0.8f, 0.8f, 0.8f),
-                              Ui.Load("Arena/table_" + ChampionKey(playerChampion)), raycast: true);
-            var bgRt = bg.rectTransform;
-            bgRt.anchorMin = Vector2.zero; bgRt.anchorMax = Vector2.one; bgRt.sizeDelta = new Vector2(80f, 80f);
+            theme = BoardThemes.For(playerChampion);
+
+            // le plateau du champion choisi : fond peint, décor vivant derrière et devant les cases.
+            // Le fond garde sa taille de référence pour que les rangées peintes tombent sous les cases ;
+            // une copie assombrie et étirée remplit les bords des écrans plus larges.
+            var fill = Ui.Image("Bords du plateau", world, Vector2.zero, Vector2.zero, new Color(0.35f, 0.35f, 0.38f), theme.Background(), raycast: true);
+            fill.rectTransform.anchorMin = Vector2.zero; fill.rectTransform.anchorMax = Vector2.one; fill.rectTransform.sizeDelta = new Vector2(400f, 225f);
+            fill.gameObject.AddComponent<ClickCatcher>().battle = this;
+            var bg = Ui.Image("Plateau", world, new Vector2(2000f, 1125f), Vector2.zero, Color.white, theme.Background(), raycast: true);
             bg.gameObject.AddComponent<ClickCatcher>().battle = this;
+            var decorBack = Ui.Stretch("Décor du plateau", world);
 
             boardLayer = Ui.Stretch("Cases", world);
-            Ui.Image("Bande adverse", boardLayer, new Vector2(1080f, 250f), new Vector2(0f, BotRowY), new Color(0f, 0f, 0f, 0.35f));
-            Ui.Image("Bande joueur", boardLayer, new Vector2(1080f, 250f), new Vector2(0f, PlayerRowY), new Color(0f, 0f, 0f, 0.35f));
             for (int i = 0; i < 5; i++)
             {
                 float x = (i - 2) * SlotSpacing;
-                botSlots[i] = UnitView.Create(this, boardLayer, CampId.Bot, i, new Vector2(x, BotRowY));
-                playerSlots[i] = UnitView.Create(this, boardLayer, CampId.Player, i, new Vector2(x, PlayerRowY));
+                botSlots[i] = UnitView.Create(this, boardLayer, CampId.Bot, i, new Vector2(x, BotRowY), theme);
+                playerSlots[i] = UnitView.Create(this, boardLayer, CampId.Player, i, new Vector2(x, PlayerRowY), theme);
             }
-            botHeart = HeartView.Create(this, boardLayer, CampId.Bot, new Vector2(-760f, BotRowY), ChampionKey(botChampion), ChampionName(botChampion));
-            playerHeart = HeartView.Create(this, boardLayer, CampId.Player, new Vector2(-760f, PlayerRowY - 20f), ChampionKey(playerChampion), "Vous (" + ChampionName(playerChampion) + ")");
+            botHeart = HeartView.Create(this, boardLayer, CampId.Bot, new Vector2(-760f, BotRowY), ChampionKey(botChampion), ChampionName(botChampion), theme, BoardThemes.For(botChampion));
+            playerHeart = HeartView.Create(this, boardLayer, CampId.Player, new Vector2(-760f, PlayerRowY - 20f), ChampionKey(playerChampion), "Vous · " + ChampionName(playerChampion), theme, theme);
 
+            // la pioche : une petite pile de cartes
+            for (int i = 2; i >= 1; i--)
+            {
+                var under = Ui.Image("Pile", boardLayer, new Vector2(120f, 180f), DeckPos + new Vector2(i * 3f, -i * 4f), new Color(0.5f, 0.5f, 0.55f), Ui.CardBack());
+                under.preserveAspect = true;
+            }
             var deck = Ui.Image("Pioche", boardLayer, new Vector2(120f, 180f), DeckPos, Color.white, Ui.CardBack());
             deck.preserveAspect = true;
-            deckText = Ui.Text("Cartes restantes", deck.transform, new Vector2(140f, 30f), new Vector2(0f, -108f), 18, Color.white);
+            deckText = Kit.Text("Cartes restantes", deck.transform, new Vector2(170f, 30f), new Vector2(0f, -112f), theme.NumberFace, 19, theme.Ink);
+
+            var decorFront = Ui.Stretch("Lumières du plateau", world);
+            theme.Decorate(decorBack, decorFront);
 
             botHandLayer = Ui.Stretch("Main adverse", world);
             handLayer = Ui.Stretch("Main", world);
@@ -200,52 +237,63 @@ namespace CoeurDePierre.Presentation
             cardFx = new CardFx(fx, this);
             uiLayer = Ui.Stretch("Interface", root);
 
-            preview = Ui.Image("Aperçu", uiLayer, new Vector2(260f, 390f), new Vector2(745f, -110f), Color.white);
-            preview.preserveAspect = true;
-            previewGroup = preview.gameObject.AddComponent<CanvasGroup>();
+            // aperçu de la carte survolée, posé sur un halo aux couleurs du plateau
+            var previewRoot = Ui.Rect("Aperçu", uiLayer, new Vector2(260f, 390f), new Vector2(745f, -110f));
+            previewGroup = previewRoot.gameObject.AddComponent<CanvasGroup>();
             previewGroup.alpha = 0f; previewGroup.blocksRaycasts = false;
+            Kit.Glow("Halo", previewRoot, new Vector2(420f, 560f), Vector2.zero, Kit.WithAlpha(theme.Primary, 0.35f));
+            Ui.Image("Ombre", previewRoot, new Vector2(300f, 90f), new Vector2(0f, -200f), new Color(0f, 0f, 0f, 0.6f), Ui.SoftCircle);
+            preview = Ui.Image("Carte", previewRoot, new Vector2(260f, 390f), Vector2.zero, Color.white);
+            preview.preserveAspect = true;
 
-            endTurnImage = Ui.Image("Fin du tour", uiLayer, new Vector2(230f, 74f), new Vector2(790f, 150f), new Color(0.35f, 0.28f, 0.18f), raycast: true);
-            endTurnButton = endTurnImage.gameObject.AddComponent<Button>();
-            endTurnButton.onClick.AddListener(OnEndTurnClicked);
-            Ui.Text("Texte", endTurnImage.transform, new Vector2(230f, 74f), Vector2.zero, 26, Color.white).text = "FIN DU TOUR";
+            endTurn = FancyButton.Make("Fin du tour", uiLayer, new Vector2(244f, 78f), new Vector2(790f, 150f), theme.ButtonFill,
+                                       "FIN DU TOUR", Kit.Face.Title, 25, theme.Ink, theme.Primary, OnEndTurnClicked, true);
 
-            messageText = Ui.Text("Message", uiLayer, new Vector2(1100f, 50f), CenterPos, 26, new Color(1f, 0.95f, 0.85f));
+            messageText = Kit.Text("Message", uiLayer, new Vector2(1100f, 50f), CenterPos, Kit.Face.Body, 27, theme.Ink);
             messageGroup = messageText.gameObject.AddComponent<CanvasGroup>();
             messageGroup.alpha = 0f;
 
-            bannerText = Ui.Text("Bandeau", uiLayer, new Vector2(1400f, 140f), CenterPos, 84, new Color(1f, 0.86f, 0.45f));
+            bannerText = Kit.Text("Bandeau", uiLayer, new Vector2(1400f, 140f), CenterPos, theme.TitleFace, 84, Color.Lerp(theme.Primary, Kit.Gold, 0.45f), TextAnchor.MiddleCenter, true);
             bannerText.gameObject.AddComponent<Motion>();
             bannerGroup = bannerText.gameObject.AddComponent<CanvasGroup>();
             bannerGroup.alpha = 0f;
 
-            var panel = Ui.Image("Fin de partie", uiLayer, Vector2.zero, Vector2.zero, new Color(0f, 0f, 0f, 0.7f), raycast: true);
+            // fin de partie : un cartouche de pierre au centre
+            var panel = Ui.Image("Fin de partie", uiLayer, Vector2.zero, Vector2.zero, new Color(0f, 0f, 0f, 0.72f), raycast: true);
             panel.rectTransform.anchorMin = Vector2.zero; panel.rectTransform.anchorMax = Vector2.one;
             gameOverPanel = panel.gameObject;
-            gameOverText = Ui.Text("Résultat", panel.transform, new Vector2(1200f, 160f), new Vector2(0f, 80f), 96, new Color(1f, 0.86f, 0.45f));
+            gameOverGlow = Kit.Glow("Halo", panel.transform, new Vector2(1400f, 800f), Vector2.zero, Kit.WithAlpha(theme.Primary, 0.3f));
+            gameOverCard = Kit.Panel("Cartouche", panel.transform, new Vector2(780f, 360f), Vector2.zero, Color.white).rectTransform;
+            gameOverText = Kit.Text("Résultat", gameOverCard, new Vector2(760f, 130f), new Vector2(0f, 72f), Kit.Face.Title, 92, Kit.Gold, TextAnchor.MiddleCenter, true);
+            Ui.Image("Filet", gameOverCard, new Vector2(560f, 34f), new Vector2(0f, 4f), Color.white, Kit.Divider);
             bool hasMenu = returnToMenu != null;
-            var again = Ui.Image("Rejouer", panel.transform, new Vector2(280f, 80f), new Vector2(hasMenu ? -160f : 0f, -80f), new Color(0.3f, 0.5f, 0.3f), raycast: true);
-            again.gameObject.AddComponent<Button>().onClick.AddListener(StartDuel);
-            again.gameObject.AddComponent<Motion>().tiltFromVelocity = 0f;
-            again.gameObject.AddComponent<HoverPunch>();
-            Ui.Text("Texte", again.transform, new Vector2(280f, 80f), Vector2.zero, 30, Color.white).text = "REJOUER";
+            FancyButton.Make("Rejouer", gameOverCard, new Vector2(260f, 76f), new Vector2(hasMenu ? -146f : 0f, -96f), new Color(0.13f, 0.33f, 0.17f),
+                             "REJOUER", Kit.Face.Title, 28, Kit.Parchment, new Color(0.4f, 1f, 0.5f), StartDuel, true);
             if (hasMenu)
             {
-                var menu = Ui.Image("Menu", panel.transform, new Vector2(280f, 80f), new Vector2(160f, -80f), new Color(0.35f, 0.28f, 0.18f), raycast: true);
-                menu.gameObject.AddComponent<Button>().onClick.AddListener(GoToMenu);
-                menu.gameObject.AddComponent<Motion>().tiltFromVelocity = 0f;
-                menu.gameObject.AddComponent<HoverPunch>();
-                Ui.Text("Texte", menu.transform, new Vector2(280f, 80f), Vector2.zero, 30, Color.white).text = "MENU";
+                FancyButton.Make("Menu", gameOverCard, new Vector2(260f, 76f), new Vector2(146f, -96f), theme.ButtonFill,
+                                 "MENU", Kit.Face.Title, 28, Kit.Parchment, theme.Primary, GoToMenu, true);
 
                 // bouton discret pour quitter le duel en cours
-                var quit = Ui.Image("Abandonner", uiLayer, new Vector2(170f, 46f), new Vector2(855f, 505f), new Color(0.12f, 0.1f, 0.1f, 0.8f), raycast: true);
-                quit.gameObject.AddComponent<Button>().onClick.AddListener(GoToMenu);
-                quit.gameObject.AddComponent<Motion>().tiltFromVelocity = 0f;
-                quit.gameObject.AddComponent<HoverPunch>();
-                Ui.Text("Texte", quit.transform, new Vector2(170f, 46f), Vector2.zero, 20, new Color(0.9f, 0.85f, 0.78f)).text = "Abandonner";
+                var quit = FancyButton.Make("Abandonner", uiLayer, new Vector2(186f, 48f), new Vector2(845f, 505f), new Color(0.1f, 0.1f, 0.12f),
+                                            "Abandonner", Kit.Face.Label, 18, Kit.Muted, Kit.Gold, GoToMenu);
                 quit.transform.SetSiblingIndex(0);
             }
             gameOverPanel.SetActive(false);
+
+            // rideau d'entrée et nom du territoire
+            curtain = Ui.Image("Rideau", root, Vector2.zero, Vector2.zero, Color.black);
+            curtain.rectTransform.anchorMin = Vector2.zero; curtain.rectTransform.anchorMax = Vector2.one;
+            var intro = Ui.Rect("Territoire", root, new Vector2(1400f, 220f), new Vector2(0f, 40f));
+            introGroup = intro.gameObject.AddComponent<CanvasGroup>();
+            introGroup.alpha = 0f;
+            introGroup.blocksRaycasts = false;
+            Kit.Glow("Halo", intro, new Vector2(1100f, 300f), Vector2.zero, Kit.WithAlpha(theme.Primary, 0.25f));
+            Kit.Text("Nom du territoire", intro, new Vector2(1400f, 90f), new Vector2(0f, 34f), theme.TitleFace, 62, Color.Lerp(theme.Primary, Kit.Gold, 0.35f), TextAnchor.MiddleCenter, true)
+               .text = theme.Territory.ToUpperInvariant();
+            Ui.Image("Filet", intro, new Vector2(620f, 36f), new Vector2(0f, -22f), Color.white, Kit.Divider);
+            Kit.Text("Affiche", intro, new Vector2(1200f, 40f), new Vector2(0f, -60f), Kit.Face.Heading, 24, Kit.Parchment)
+               .text = Kit.Spaced(ChampionName(playerChampion).ToUpperInvariant()) + "     CONTRE     " + Kit.Spaced(ChampionName(botChampion).ToUpperInvariant());
         }
 
         public Vector2 ScreenToBoard(Vector2 screen)
@@ -268,10 +316,15 @@ namespace CoeurDePierre.Presentation
 
             bool myTurn = IsMyTurn();
             bool nothingLeft = myTurn && !AnyActionLeft();
-            float pulse = nothingLeft ? 0.5f + 0.5f * Mathf.Sin(Time.time * 4f) : 0f;
-            endTurnImage.color = myTurn
-                ? Color.Lerp(new Color(0.55f, 0.42f, 0.2f), new Color(0.25f, 0.65f, 0.3f), nothingLeft ? 0.6f + 0.4f * pulse : 0f)
-                : new Color(0.25f, 0.22f, 0.2f);
+            endTurn.interactable = myTurn;
+            if (nothingLeft != lastNothingLeft)
+            {
+                // plus rien à jouer : le bouton passe au vert et respire pour inviter à finir le tour
+                lastNothingLeft = nothingLeft;
+                endTurn.SetFill(nothingLeft ? new Color(0.14f, 0.4f, 0.2f) : theme.ButtonFill);
+                endTurn.pulse = nothingLeft;
+                endTurn.glowIdle = nothingLeft ? 0.3f : 0f;
+            }
         }
 
         bool IsMyTurn()
@@ -675,7 +728,6 @@ namespace CoeurDePierre.Presentation
             if (!IsMyTurn() || targeting != null) return;
             Deselect();
             AudioManager.Play("Click");
-            endTurnImage.GetComponent<RectTransform>().localScale = Vector3.one * 0.92f;
             Execute(GameAction.MakeEndTurn(CampId.Player));
         }
 
@@ -699,7 +751,6 @@ namespace CoeurDePierre.Presentation
             busy = true;
             RefreshPlayable();
             yield return PresentPending();
-            endTurnImage.GetComponent<RectTransform>().localScale = Vector3.one;
 
             int guard = 0;
             while (!engine.IsGameOver && guard++ < 60)
@@ -1137,7 +1188,13 @@ namespace CoeurDePierre.Presentation
             AudioManager.StopMusic();
             AudioManager.Play(win ? "Victory" : "Defeat");
             gameOverText.text = win ? "VICTOIRE" : "DÉFAITE";
+            Color tone = win ? Kit.Gold : new Color(0.85f, 0.25f, 0.18f);
+            var grad = gameOverText.GetComponent<GradientText>();
+            grad.top = Color.Lerp(tone, Color.white, 0.5f); grad.bottom = Color.Lerp(tone, Color.black, 0.45f);
+            gameOverText.SetVerticesDirty();
+            gameOverGlow.color = Kit.WithAlpha(win ? theme.Primary : new Color(0.8f, 0.1f, 0.05f), 0.32f);
             gameOverPanel.SetActive(true);
+            StartCoroutine(Tween.Run(0.5f, k => gameOverCard.localScale = Vector3.one * (Mathf.Lerp(0.6f, 1f, Tween.EaseOut(k)) + Mathf.Sin(k * Mathf.PI) * 0.08f)));
         }
     }
 }

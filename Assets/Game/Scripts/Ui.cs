@@ -70,15 +70,28 @@ namespace CoeurDePierre.Presentation
         }
 
         /// <summary>Charge une image de Resources/ en Sprite, quel que soit son réglage d'import.</summary>
+        // Le projet garde les variables statiques d'une partie à l'autre (lancement rapide de Play) :
+        // les images créées pendant la partie précédente sont détruites, on repart donc d'un cache vide.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            cache.Clear();
+            missing.Clear();
+            softCircle = null;
+        }
+
+        static readonly HashSet<string> missing = new HashSet<string>();
+
         public static Sprite Load(string path)
         {
             Sprite s;
-            if (cache.TryGetValue(path, out s)) return s;
+            if (cache.TryGetValue(path, out s) && s != null) return s;
+            if (missing.Contains(path)) return null;
             var tex = Resources.Load<Texture2D>(path);
             if (tex == null)
             {
                 Debug.LogWarning("Image introuvable : Resources/" + path);
-                cache[path] = null;
+                missing.Add(path);
                 return null;
             }
             tex.wrapMode = TextureWrapMode.Clamp;
